@@ -1,0 +1,40 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    
+    <!-- Background visual subtle accent glow -->
+    <path
+        android:fillColor="#152DD4BF"
+        android:pathData="M 54,54 M -24,0 A 24,24 0 1,1 24,0 A 24,24 0 1,1 -24,0" />
+
+    <!-- Left loop of the Link (Pure white for high accessibility) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:pathData="M 44,44 C 32,44 26,50 26,56 C 26,62 32,68 44,68 L 52,68" />
+        
+    <!-- Right loop of the Link (Neon Teal representing AI/Automation) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2DD4BF"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:pathData="M 64,68 C 76,68 82,62 82,56 C 82,50 76,44 64,44 L 56,44" />
+
+    <!-- Intersecting bridge of the Link -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:pathData="M 44,56 L 64,56" />
+
+    <!-- Tiny sleek chatbot message tail badge inside active area -->
+    <path
+        android:fillColor="#2DD4BF"
+        android:pathData="M 76,34 C 76,31.8 74.2,30 72,30 C 69.8,30 68,31.8 68,34 C 68,36.2 72,40 72,40 C 72,40 76,36.2 76,34 Z" />
+</vector>

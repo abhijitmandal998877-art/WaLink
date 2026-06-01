@@ -1,0 +1,6 @@
+{
+  "name": "AutoLinkAI",
+  "description": "Auto-respond to WhatsApp messages using AI. Reply directly from WhatsApp notifications with customizable templates and smart scheduling.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
