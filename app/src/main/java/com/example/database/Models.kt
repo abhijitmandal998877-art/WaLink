@@ -4,13 +4,12 @@ import android.content.Context
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
-@Entity(tableName = "reply_templates")
-data class ReplyTemplate(
+@Entity(tableName = "auto_reply_rules")
+data class AutoReplyRule(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val name: String,
-    val promptInstructions: String,
-    val isDefault: Boolean = false,
-    val description: String = ""
+    val incomingTrigger: String,
+    val replyContent: String,
+    val isExactMatch: Boolean = false // false means "Contains" match
 )
 
 @Entity(tableName = "auto_reply_history")
@@ -18,45 +17,43 @@ data class AutoReplyHistory(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val contactName: String,
     val incomingMessage: String,
-    val aiReply: String,
+    val replySent: String,
     val timestamp: Long = System.currentTimeMillis(),
     val status: String, // "SUCCESS" or "FAILED"
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val sourceApp: String = "WhatsApp" // WhatsApp, Telegram, WhatsApp Business
 )
 
 @Entity(tableName = "app_settings")
 data class AppSettings(
     @PrimaryKey val id: Int = 1,
     val isAutoResponderActive: Boolean = true,
-    val selectedTemplateId: Long = 1,
+    val targetAudience: String = "BOTH", // "CONTACTS", "GROUPS", "BOTH"
+    val appWhatsApp: Boolean = true,
+    val appWhatsAppBusiness: Boolean = true,
+    val appTelegram: Boolean = true,
+    val appendSignature: Boolean = true,
     val schedulingEnabled: Boolean = false,
     val startHour: Int = 9,
     val startMinute: Int = 0,
     val endHour: Int = 18,
     val endMinute: Int = 0,
-    val responseDelaySec: Int = 2, // Default response delay
-    val customSystemInstruction: String = ""
+    val responseDelaySec: Int = 2
 )
 
 @Dao
 interface AutoLinkDao {
-    @Query("SELECT * FROM reply_templates ORDER BY id ASC")
-    fun getAllTemplatesFlow(): Flow<List<ReplyTemplate>>
+    @Query("SELECT * FROM auto_reply_rules ORDER BY id DESC")
+    fun getAllRulesFlow(): Flow<List<AutoReplyRule>>
 
-    @Query("SELECT * FROM reply_templates ORDER BY id ASC")
-    suspend fun getAllTemplates(): List<ReplyTemplate>
+    @Query("SELECT * FROM auto_reply_rules ORDER BY id DESC")
+    suspend fun getAllRules(): List<AutoReplyRule>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertTemplate(template: ReplyTemplate): Long
+    suspend fun insertRule(rule: AutoReplyRule): Long
 
-    @Update
-    suspend fun updateTemplate(template: ReplyTemplate)
-
-    @Query("DELETE FROM reply_templates WHERE id = :id AND isDefault = 0")
-    suspend fun deleteTemplateById(id: Long)
-
-    @Query("SELECT * FROM reply_templates WHERE id = :id LIMIT 1")
-    suspend fun getTemplateById(id: Long): ReplyTemplate?
+    @Query("DELETE FROM auto_reply_rules WHERE id = :id")
+    suspend fun deleteRuleById(id: Long)
 
     @Query("SELECT * FROM auto_reply_history ORDER BY timestamp DESC LIMIT 50")
     fun getHistoryFlow(): Flow<List<AutoReplyHistory>>
@@ -77,7 +74,7 @@ interface AutoLinkDao {
     suspend fun saveSettings(settings: AppSettings)
 }
 
-@Database(entities = [ReplyTemplate::class, AutoReplyHistory::class, AppSettings::class], version = 1, exportSchema = false)
+@Database(entities = [AutoReplyRule::class, AutoReplyHistory::class, AppSettings::class], version = 2, exportSchema = false)
 abstract class AutoLinkDatabase : RoomDatabase() {
     abstract fun dao(): AutoLinkDao
 

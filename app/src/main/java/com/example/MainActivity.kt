@@ -14,7 +14,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -43,7 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.database.AppSettings
 import com.example.database.AutoReplyHistory
-import com.example.database.ReplyTemplate
+import com.example.database.AutoReplyRule
 import com.example.ui.AutoLinkViewModel
 import com.example.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.delay
@@ -58,13 +56,28 @@ class MainActivity : ComponentActivity() {
             MyApplicationTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = Color(0xFF030712) // Pure deep slate/black canvas
+                    color = Color(0xFF030712) // Slate luxury deep black canvas
                 ) {
                     AutoLinkAppScreen(viewModel = viewModel)
                 }
             }
         }
     }
+}
+
+fun isNotificationServiceEnabled(context: Context): Boolean {
+    val pkgName = context.packageName
+    val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+    if (!flat.isNullOrEmpty()) {
+        val names = flat.split(":")
+        for (name in names) {
+            val cn = android.content.ComponentName.unflattenFromString(name)
+            if (cn != null && cn.packageName == pkgName) {
+                return true
+            }
+        }
+    }
+    return false
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -74,24 +87,30 @@ fun AutoLinkAppScreen(viewModel: AutoLinkViewModel) {
     
     // Check permission status periodically
     var isPermissionGranted by remember { mutableStateOf(isNotificationServiceEnabled(context)) }
-    
-    // Listeners and Flows
-    val templates by viewModel.templatesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    // State bindings
+    val rules by viewModel.rulesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val history by viewModel.historyFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val settings by viewModel.settingsFlow.collectAsStateWithLifecycle(initialValue = null)
     val isLoading by viewModel.isSettingsLoading.collectAsStateWithLifecycle()
 
-    // Dialog state variables
-    var showAddTemplateDialog by remember { mutableStateOf(false) }
-    var showEditGlobalPromptDialog by remember { mutableStateOf(false) }
-    var showPresetDetailsDialog by remember { mutableStateOf<ReplyTemplate?>(null) }
-    
-    // Simulation state variables
-    var simSender by remember { mutableStateOf("David") }
-    var simMessage by remember { mutableStateOf("Hi! Are you still offering photo prints this afternoon?") }
-    var isSimulatingResponse by remember { mutableStateOf(false) }
+    // Dialog sheets variables
+    var showAddRuleDialog by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableStateOf("RULES") } // "RULES", "SETTINGS", "SANDBOX", "LOGS"
 
-    // System Refresh Lifecycle check for notification permissions when resuming
+    // New Rule Input states
+    var newTrigger by remember { mutableStateOf("") }
+    var newReply by remember { mutableStateOf("") }
+    var isExactMatchSelected by remember { mutableStateOf(false) }
+
+    // Simulation tool states
+    var simSender by remember { mutableStateOf("Abhijit") }
+    var simMessage by remember { mutableStateOf("Hi") }
+    var simIsGroup by remember { mutableStateOf(false) }
+    var simAppSource by remember { mutableStateOf("WhatsApp") } // WhatsApp, Telegram, WhatsApp Business
+    var simulationFeedbackMsg by remember { mutableStateOf<String?>(null) }
+
+    // Synchronize permission checker
     LaunchedEffect(Unit) {
         while (true) {
             isPermissionGranted = isNotificationServiceEnabled(context)
@@ -107,48 +126,58 @@ fun AutoLinkAppScreen(viewModel: AutoLinkViewModel) {
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Small neon cyber link icon
+                        // Unique tech logo link icon with micro neon indicator
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(36.dp)
                                 .background(
                                     Brush.linearGradient(
-                                        colors = listOf(Color(0xFF2DD4BF), Color(0xFF0D9488))
+                                        colors = listOf(Color(0xFF2DD4BF), Color(0xFF0369A1))
                                     ), CircleShape
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Link,
-                                contentDescription = "Logo",
+                                contentDescription = "Logo icon",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         
-                        Text(
-                            text = "AutoLinkAI",
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            fontSize = 22.sp
-                        )
+                        Column {
+                            Text(
+                                text = "AutoLinkAI",
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                lineHeight = 22.sp
+                            )
+                            Text(
+                                text = "Smart Auto-Responder Engine",
+                                color = Color(0xFF2DD4BF),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
                     }
                 },
                 actions = {
-                    // Quick state status pulse
+                    // Modern Minimalist Pulsing Indicator widget
                     val activeColor = if (settings?.isAutoResponderActive == true && isPermissionGranted) {
-                        Color(0xFF10B981) // Pulsative Green
+                        Color(0xFF10B981) // Neon Green
                     } else {
-                        Color(0xFFEF4444) // Off Solid Red
+                        Color(0xFFEF4444) // Flat red warning
                     }
                     
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(end = 12.dp)
+                        modifier = Modifier.padding(end = 16.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -156,10 +185,10 @@ fun AutoLinkAppScreen(viewModel: AutoLinkViewModel) {
                                 .background(activeColor, CircleShape)
                         )
                         Text(
-                            text = if (settings?.isAutoResponderActive == true && isPermissionGranted) "LIVE SERVICE" else "OFFLINE",
-                            fontSize = 11.sp,
+                            text = if (settings?.isAutoResponderActive == true && isPermissionGranted) "MONITORING" else "PAUSED",
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = activeColor.copy(alpha = 0.85f),
+                            color = activeColor.copy(alpha = 0.9f),
                             fontFamily = FontFamily.Monospace
                         )
                     }
@@ -169,6 +198,70 @@ fun AutoLinkAppScreen(viewModel: AutoLinkViewModel) {
                     titleContentColor = Color.White
                 )
             )
+        },
+        bottomBar = {
+            // Elegant Navigation System supporting full-screen configurations
+            NavigationBar(
+                containerColor = Color(0xFF0B0F19),
+                contentColor = Color.LightGray,
+                modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+            ) {
+                NavigationBarItem(
+                    selected = activeTab == "RULES",
+                    onClick = { activeTab = "RULES" },
+                    icon = { Icon(Icons.Default.List, contentDescription = "Rules") },
+                    label = { Text("Response Rules", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = Color(0xFF2DD4BF),
+                        selectedTextColor = Color(0xFF2DD4BF),
+                        indicatorColor = Color(0xFF112240),
+                        unselectedIconColor = Color.Gray,
+                        unselectedTextColor = Color.Gray
+                    )
+                )
+
+                NavigationBarItem(
+                    selected = activeTab == "SETTINGS",
+                    onClick = { activeTab = "SETTINGS" },
+                    icon = { Icon(Icons.Default.Tune, contentDescription = "Filters") },
+                    label = { Text("Filters & Apps", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = Color(0xFF2DD4BF),
+                        selectedTextColor = Color(0xFF2DD4BF),
+                        indicatorColor = Color(0xFF112240),
+                        unselectedIconColor = Color.Gray,
+                        unselectedTextColor = Color.Gray
+                    )
+                )
+
+                NavigationBarItem(
+                    selected = activeTab == "SANDBOX",
+                    onClick = { activeTab = "SANDBOX" },
+                    icon = { Icon(Icons.Default.SendToMobile, contentDescription = "Simulate") },
+                    label = { Text("Sim Sandbox", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = Color(0xFF2DD4BF),
+                        selectedTextColor = Color(0xFF2DD4BF),
+                        indicatorColor = Color(0xFF112240),
+                        unselectedIconColor = Color.Gray,
+                        unselectedTextColor = Color.Gray
+                    )
+                )
+
+                NavigationBarItem(
+                    selected = activeTab == "LOGS",
+                    onClick = { activeTab = "LOGS" },
+                    icon = { Icon(Icons.Default.History, contentDescription = "History") },
+                    label = { Text("App Logs", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = Color(0xFF2DD4BF),
+                        selectedTextColor = Color(0xFF2DD4BF),
+                        indicatorColor = Color(0xFF112240),
+                        unselectedIconColor = Color.Gray,
+                        unselectedTextColor = Color.Gray
+                    )
+                )
+            }
         }
     ) { innerPadding ->
         if (isLoading) {
@@ -184,15 +277,14 @@ fun AutoLinkAppScreen(viewModel: AutoLinkViewModel) {
                 ) {
                     AutoLinkLoadingAnimation()
                     Text(
-                        text = "Synchronizing AI Core...",
+                        text = "Synchronizing database...",
                         color = Color(0xFF94A3B8),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace
                     )
                 }
             }
         } else {
-            // Main Content Area
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -200,14 +292,14 @@ fun AutoLinkAppScreen(viewModel: AutoLinkViewModel) {
                     .background(Color(0xFF030712))
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = PaddingValues(top = 16.dp, bottom = 48.dp)
+                contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp)
             ) {
-                // 1. Dynamic permission warning card at top if denied
+                // 1. Alert Banner for Device Permission Request
                 if (!isPermissionGranted) {
                     item {
                         Card(
                             colors = CardDefaults.cardColors(
-                                containerColor = Color(0xFF451A03), // Spicy deep brown-orange amber
+                                containerColor = Color(0xFF3F1B0B),
                                 contentColor = Color(0xFFFEF3C7)
                             ),
                             shape = RoundedCornerShape(16.dp),
@@ -226,21 +318,22 @@ fun AutoLinkAppScreen(viewModel: AutoLinkViewModel) {
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Warning,
-                                        contentDescription = "Warning",
+                                        contentDescription = "Warning Notification Settings Required",
                                         tint = Color(0xFFFBBF24)
                                     )
                                     Text(
-                                        text = "Notification Access Required",
+                                        text = "Permission Not Detected",
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp,
+                                        fontSize = 14.sp,
                                         color = Color.White
                                     )
                                 }
                                 Text(
-                                    text = "Android requires notification listener permissions to read background WhatsApp alerts and send AI replies.",
-                                    fontSize = 13.sp,
+                                    text = "AutoLinkAI needs system notification access to read incoming messages and instantly send auto responses without opening the main apps.",
+                                    fontSize = 12.sp,
                                     textAlign = TextAlign.Center,
-                                    color = Color(0xFFFDE68A)
+                                    color = Color(0xFFFDE68A),
+                                    lineHeight = 16.sp
                                 )
                                 Button(
                                     onClick = {
@@ -252,31 +345,29 @@ fun AutoLinkAppScreen(viewModel: AutoLinkViewModel) {
                                         containerColor = Color(0xFFD97706),
                                         contentColor = Color.White
                                     ),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("notification_access_button"),
-                                    shape = RoundedCornerShape(8.dp)
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.testTag("notification_grant_btn")
                                 ) {
-                                    Text("Grant Device Permission", fontWeight = FontWeight.SemiBold)
+                                    Text("Open Android Access Settings", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
                 }
 
-                // 2. Main Service Management Switch
+                // 2. Main Auto responder active monitor toggle
                 item {
-                    val isServiceOn = settings?.isAutoResponderActive == true
+                    val isActive = settings?.isAutoResponderActive == true
                     Card(
                         colors = CardDefaults.cardColors(
-                            containerColor = if (isServiceOn) Color(0xFF0F2D3A) else Color(0xFF1F2937)
+                            containerColor = if (isActive) Color(0xFF0F2530) else Color(0xFF1E293B)
                         ),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(
                                 width = 1.dp,
-                                color = if (isServiceOn) Color(0xFF2DD4BF).copy(alpha = 0.5f) else Color.Transparent,
+                                color = if (isActive) Color(0xFF2DD4BF).copy(alpha = 0.5f) else Color.Transparent,
                                 shape = RoundedCornerShape(16.dp)
                             )
                     ) {
@@ -289,395 +380,37 @@ fun AutoLinkAppScreen(viewModel: AutoLinkViewModel) {
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "A.I. Auto responder",
+                                    text = "Automated Engine Switch",
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )
                                 Text(
-                                    text = if (isServiceOn) "Active: Intercepting WhatsApp notifications..." else "Suspended: Offline",
+                                    text = if (isActive) "Engine is currently armed & active" else "Engine is paused/offline",
                                     fontSize = 12.sp,
-                                    color = if (isServiceOn) Color(0xFF2DD4BF) else Color(0xFF9CA3AF)
+                                    color = if (isActive) Color(0xFF2DD4BF) else Color(0xFF94A3B8)
                                 )
                             }
                             Switch(
-                                checked = isServiceOn,
+                                checked = isActive,
                                 onCheckedChange = { viewModel.toggleAutoResponder(it) },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color(0xFF2DD4BF),
-                                    checkedTrackColor = Color(0xFF0D9488),
-                                    uncheckedThumbColor = Color(0xFF9CA3AF),
+                                    checkedTrackColor = Color(0xFF0F766E),
+                                    uncheckedThumbColor = Color(0xFF94A3B8),
                                     uncheckedTrackColor = Color(0xFF374151)
                                 ),
-                                modifier = Modifier.testTag("is_active_toggle")
+                                modifier = Modifier.testTag("on_off_switch")
                             )
                         }
                     }
                 }
 
-                // 3. Horizontal Selection for Presets & Templates
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "AI Reply Presets",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF94A3B8),
-                                fontFamily = FontFamily.Monospace
-                            )
-                            
-                            IconButton(
-                                onClick = { showAddTemplateDialog = true },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AddCircle,
-                                    contentDescription = "Add Custom Template",
-                                    tint = Color(0xFF2DD4BF)
-                                )
-                            }
-                        }
-
-                        if (templates.isEmpty()) {
-                            Text(
-                                text = "Loading templates...",
-                                color = Color.Gray,
-                                fontSize = 12.sp
-                            )
-                        } else {
-                            LazyRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                items(templates) { tpl ->
-                                    val isSelected = settings?.selectedTemplateId == tpl.id
-                                    Card(
-                                        onClick = { viewModel.updateSelectedTemplate(tpl.id) },
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = if (isSelected) Color(0xFF134E4A) else Color(0xFF1E293B)
-                                        ),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .width(170.dp)
-                                            .height(115.dp)
-                                            .border(
-                                                width = if (isSelected) 1.5.dp else 1.dp,
-                                                color = if (isSelected) Color(0xFF2DD4BF) else Color(0xFF334155),
-                                                shape = RoundedCornerShape(12.dp)
-                                            )
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(12.dp),
-                                            verticalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = tpl.name,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color.White,
-                                                    maxLines = 1
-                                                )
-                                                if (isSelected) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.CheckCircle,
-                                                        contentDescription = "Selected",
-                                                        tint = Color(0xFF2DD4BF),
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            }
-                                            
-                                            Text(
-                                                text = tpl.description,
-                                                fontSize = 11.sp,
-                                                color = Color(0xFF94A3B8),
-                                                maxLines = 3,
-                                                lineHeight = 14.sp
-                                            )
-
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.End
-                                            ) {
-                                                Text(
-                                                    text = "VIEW RULES",
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF2DD4BF),
-                                                    modifier = Modifier
-                                                        .clickable { showPresetDetailsDialog = tpl }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Selected Template Highlight Rules Card
-                item {
-                    val activeId = settings?.selectedTemplateId ?: 1L
-                    val currentTpl = templates.firstOrNull { it.id == activeId }
-                    if (currentTpl != null) {
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = Color(0xFF0F172A)
-                            ),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, Color(0xFF334155), RoundedCornerShape(16.dp))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "⚡ ACTIVE INSTRUCTIONS PERSONA",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF2DD4BF),
-                                    fontFamily = FontFamily.Monospace
-                                )
-                                Text(
-                                    text = currentTpl.name,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = currentTpl.promptInstructions,
-                                    fontSize = 12.sp,
-                                    color = Color(0xFFCBD5E1),
-                                    lineHeight = 16.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 4. Global Custom Extra/Direct System Override Prompt Section
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = Color(0xFF1E293B)
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.EditNote,
-                                        contentDescription = "Custom Instructions",
-                                        tint = Color(0xFF2DD4BF)
-                                    )
-                                    Text(
-                                        text = "Custom User Instructions",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { showEditGlobalPromptDialog = true },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Edit,
-                                        contentDescription = "Edit Prompt",
-                                        tint = Color(0xFFCBD5E1),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            
-                            val customInsText = settings?.customSystemInstruction ?: ""
-                            Text(
-                                text = if (customInsText.isEmpty()) {
-                                    "No custom instructions loaded. Tap the pencil to add detail (e.g. 'Always write in Spanish', 'Sign off as Alex')."
-                                } else {
-                                    customInsText
-                                },
-                                fontSize = 12.sp,
-                                color = if (customInsText.isEmpty()) Color.Gray else Color(0xFFE2E8F0),
-                                lineHeight = 16.sp
-                            )
-                        }
-                    }
-                }
-
-                // 5. Intelligent Scheduling Panel
-                item {
-                    val schedulerActive = settings?.schedulingEnabled == true
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF111827)),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, Color(0xFF374151), RoundedCornerShape(16.dp))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Schedule,
-                                        contentDescription = "Schedule",
-                                        tint = Color(0xFF38BDF8)
-                                    )
-                                    Column {
-                                        Text(
-                                            text = "Custom Scheduling rules",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 15.sp,
-                                            color = Color.White
-                                        )
-                                        Text(
-                                            text = "Restrict AI active times (e.g. out of office)",
-                                            fontSize = 11.sp,
-                                            color = Color.Gray
-                                        )
-                                    }
-                                }
-                                Switch(
-                                    checked = schedulerActive,
-                                    onCheckedChange = { viewModel.toggleScheduling(it) },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFF38BDF8),
-                                        checkedTrackColor = Color(0xFF0369A1)
-                                    )
-                                )
-                            }
-
-                            // Scheduling sliders / selector parameters if active
-                            AnimatedVisibility(visible = schedulerActive) {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    HorizontalDivider(color = Color(0xFF374151))
-                                    
-                                    // Start hour
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Active block start time",
-                                            fontSize = 13.sp,
-                                            color = Color(0xFFD1D5DB)
-                                        )
-                                        Text(
-                                            text = String.format("%02d:00", settings?.startHour ?: 9),
-                                            fontWeight = FontWeight.Bold,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = Color(0xFF38BDF8),
-                                            fontSize = 14.sp
-                                        )
-                                    }
-                                    Slider(
-                                        value = (settings?.startHour ?: 9).toFloat(),
-                                        onValueChange = { h ->
-                                            viewModel.updateScheduleTimes(
-                                                h.toInt(), 0,
-                                                settings?.endHour ?: 18, 0
-                                            )
-                                        },
-                                        valueRange = 0f..23f,
-                                        steps = 23,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = Color(0xFF38BDF8),
-                                            activeTrackColor = Color(0xFF38BDF8)
-                                        )
-                                    )
-
-                                    // End Hour
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Active block end time",
-                                            fontSize = 13.sp,
-                                            color = Color(0xFFD1D5DB)
-                                        )
-                                        Text(
-                                            text = String.format("%02d:00", settings?.endHour ?: 18),
-                                            fontWeight = FontWeight.Bold,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = Color(0xFF38BDF8),
-                                            fontSize = 14.sp
-                                        )
-                                    }
-                                    Slider(
-                                        value = (settings?.endHour ?: 18).toFloat(),
-                                        onValueChange = { h ->
-                                            viewModel.updateScheduleTimes(
-                                                settings?.startHour ?: 9, 0,
-                                                h.toInt(), 0
-                                            )
-                                        },
-                                        valueRange = 0f..23f,
-                                        steps = 23,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = Color(0xFF38BDF8),
-                                            activeTrackColor = Color(0xFF38BDF8)
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 6. Intelligent Response Delay slider
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(16.dp))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                // 3. Tab Specific Content Nodes
+                when (activeTab) {
+                    "RULES" -> {
+                        // Header section with modern Add rule button Action row
+                        item {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -685,274 +418,831 @@ fun AutoLinkAppScreen(viewModel: AutoLinkViewModel) {
                             ) {
                                 Column {
                                     Text(
-                                        text = "⏱️ Artificial Reply Delay",
+                                        text = "Custom Trigger Rules",
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "Simulate natural response time gaps",
+                                        text = "Provide triggers for instant auto-replies",
                                         fontSize = 11.sp,
                                         color = Color.Gray
                                     )
                                 }
-                                Text(
-                                    text = "${settings?.responseDelaySec ?: 2}s",
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = Color(0xFF2DD4BF)
-                                )
-                            }
-                            
-                            Slider(
-                                value = (settings?.responseDelaySec ?: 2).toFloat(),
-                                onValueChange = { delaySec ->
-                                    viewModel.updateDelaySeconds(delaySec.toInt())
-                                },
-                                valueRange = 0f..30f,
-                                steps = 30,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color(0xFF2DD4BF),
-                                    activeTrackColor = Color(0xFF2DD4BF)
-                                )
-                            )
-                        }
-                    }
-                }
-
-                // 7. Interactive Test Simulation Sandbox (Crucial verification tool)
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(16.dp))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.SendToMobile,
-                                    contentDescription = "WhatsApp Simulator",
-                                    tint = Color(0xFF2DD4BF)
-                                )
-                                Text(
-                                    text = "Direct WhatsApp Simulation Box",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = Color.White
-                                )
-                            }
-                            
-                            Text(
-                                text = "Test connectivity and prompt response output right away without real WhatsApp notifications.",
-                                fontSize = 11.sp,
-                                color = Color.Gray,
-                                lineHeight = 15.sp
-                            )
-
-                            // Contact input Name
-                            OutlinedTextField(
-                                value = simSender,
-                                onValueChange = { simSender = it },
-                                label = { Text("Simulated Contact Name", color = Color.Gray) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF2DD4BF),
-                                    unfocusedBorderColor = Color(0xFF334155),
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
-                                )
-                            )
-
-                            // Message content
-                            OutlinedTextField(
-                                value = simMessage,
-                                onValueChange = { simMessage = it },
-                                label = { Text("Incoming WhatsApp text message", color = Color.Gray) },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF2DD4BF),
-                                    unfocusedBorderColor = Color(0xFF334155),
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
-                                )
-                            )
-
-                            Button(
-                                onClick = {
-                                    isSimulatingResponse = true
-                                    viewModel.simulateTestIncomingMessage(context, simSender, simMessage)
-                                    isSimulatingResponse = false
-                                },
-                                enabled = simSender.isNotEmpty() && simMessage.isNotEmpty() && !isSimulatingResponse,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF10B981),
-                                    contentColor = Color.White,
-                                    disabledContainerColor = Color.Gray
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("test_message_button")
-                            ) {
-                                if (isSimulatingResponse) {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Text("Dispatch Simulated Reply", fontWeight = FontWeight.SemiBold)
+                                Button(
+                                    onClick = { showAddRuleDialog = true },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF2DD4BF),
+                                        contentColor = Color(0xFF030712)
+                                    ),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Add Rule", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
-                    }
-                }
 
-                // 8. Dynamic auto replies activity logs feed
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "A.I. Activity Timestamps",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF94A3B8),
-                            fontFamily = FontFamily.Monospace
-                        )
-                        
-                        if (history.isNotEmpty()) {
-                            Text(
-                                text = "CLEAR LOGS",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFEF4444),
-                                modifier = Modifier
-                                    .clickable { viewModel.clearLogHistory() }
-                                    .padding(vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (history.isEmpty()) {
-                    item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 32.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Chat,
-                                    contentDescription = "Inbox",
-                                    tint = Color.Gray,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                                Text(
-                                    text = "Waiting for incoming WhatsApp alerts...",
-                                    color = Color.Gray,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    items(history) { logItem ->
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFF1F2937)),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                        if (rules.isEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.PersonPin,
-                                            contentDescription = "Sender",
-                                            tint = Color(0xFF2DD4BF),
-                                            modifier = Modifier.size(18.dp)
+                                            imageVector = Icons.Default.Inbox,
+                                            contentDescription = "Empty",
+                                            tint = Color.Gray,
+                                            modifier = Modifier.size(40.dp)
                                         )
                                         Text(
-                                            text = logItem.contactName,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                            fontSize = 14.sp
-                                        )
-                                    }
-                                    
-                                    val isSuccess = logItem.status == "SUCCESS"
-                                    Box(
-                                        modifier = Modifier
-                                            .background(
-                                                color = if (isSuccess) Color(0xFF065F46) else Color(0xFF7F1D1D),
-                                                shape = RoundedCornerShape(8.dp)
-                                            )
-                                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = if (isSuccess) "REPLIED" else "FAILED",
-                                            color = if (isSuccess) Color(0xFF34D399) else Color(0xFFF87171),
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            fontFamily = FontFamily.Monospace
+                                            text = "No trigger rules defined. Click Add Rule above!",
+                                            fontSize = 12.sp,
+                                            color = Color.Gray,
+                                            textAlign = TextAlign.Center
                                         )
                                     }
                                 }
+                            }
+                        } else {
+                            items(rules) { rule ->
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(12.dp))
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .background(Color(0xFF112240), RoundedCornerShape(4.dp))
+                                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "INCOMING: \"${rule.incomingTrigger}\"",
+                                                        fontSize = 11.sp,
+                                                        color = Color(0xFF2DD4BF),
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontFamily = FontFamily.Monospace
+                                                    )
+                                                }
+                                                
+                                                Box(
+                                                    modifier = Modifier
+                                                        .background(Color(0xFF1F2937), RoundedCornerShape(4.dp))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (rule.isExactMatch) "EXACT" else "CONTAINS",
+                                                        fontSize = 9.sp,
+                                                        color = Color.LightGray,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontFamily = FontFamily.Monospace
+                                                    )
+                                                }
+                                            }
 
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = "AUTO REPLY: ${rule.replyContent}",
+                                                fontSize = 13.sp,
+                                                color = Color(0xFFE2E8F0),
+                                                fontWeight = FontWeight.Normal
+                                            )
+                                        }
+
+                                        IconButton(
+                                            onClick = { viewModel.deleteRule(rule.id) },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteOutline,
+                                                contentDescription = "Delete trigger rule",
+                                                tint = Color(0xFFEF4444)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "SETTINGS" -> {
+                        // Recipient and Source settings controllers
+                        item {
+                            Text(
+                                text = "A. TARGET APPS & SELECTION",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF2DD4BF),
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                        }
+
+                        item {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
                                     Text(
-                                        text = "Inbound: \"${logItem.incomingMessage}\"",
+                                        text = "Choose which messaging platform notifications to read:",
                                         fontSize = 12.sp,
-                                        color = Color(0xFF9CA3AF)
+                                        color = Color.LightGray
                                     )
-                                    
+
+                                    // WhatsApp Active Toggle Check list
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { viewModel.toggleAppWhatsApp(settings?.appWhatsApp != true) }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ChatBubbleOutline,
+                                                contentDescription = null,
+                                                tint = Color(0xFF10B981)
+                                            )
+                                            Text("WhatsApp", color = Color.White, fontSize = 14.sp)
+                                        }
+                                        Checkbox(
+                                            checked = settings?.appWhatsApp == true,
+                                            onCheckedChange = { viewModel.toggleAppWhatsApp(it) },
+                                            colors = CheckboxDefaults.colors(checkedColor = Color(0xFF2DD4BF))
+                                        )
+                                    }
+
+                                    // WhatsApp Business Active Toggle Check list
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { viewModel.toggleAppWhatsAppBusiness(settings?.appWhatsAppBusiness != true) }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Business,
+                                                contentDescription = null,
+                                                tint = Color(0xFF0284C7)
+                                            )
+                                            Text("WhatsApp Business", color = Color.White, fontSize = 14.sp)
+                                        }
+                                        Checkbox(
+                                            checked = settings?.appWhatsAppBusiness == true,
+                                            onCheckedChange = { viewModel.toggleAppWhatsAppBusiness(it) },
+                                            colors = CheckboxDefaults.colors(checkedColor = Color(0xFF2DD4BF))
+                                        )
+                                    }
+
+                                    // Telegram Active Toggle Check list
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { viewModel.toggleAppTelegram(settings?.appTelegram != true) }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Send,
+                                                contentDescription = null,
+                                                tint = Color(0xFF38BDF8)
+                                            )
+                                            Text("Telegram", color = Color.White, fontSize = 14.sp)
+                                        }
+                                        Checkbox(
+                                            checked = settings?.appTelegram == true,
+                                            onCheckedChange = { viewModel.toggleAppTelegram(it) },
+                                            colors = CheckboxDefaults.colors(checkedColor = Color(0xFF2DD4BF))
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Target Audience (Contacts, Groups, Both) Selection
+                        item {
+                            Text(
+                                text = "B. TARGET AUDIENCE FILTER",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF2DD4BF),
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                            )
+                        }
+
+                        item {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Determine who should receive automated trigger responses:",
+                                        fontSize = 12.sp,
+                                        color = Color.LightGray
+                                    )
+
+                                    val currentAudience = settings?.targetAudience ?: "BOTH"
+
+                                    // Contacts, Groups, Both selectable options
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        // Option 1: Only Contacts
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .background(
+                                                    if (currentAudience == "CONTACTS") Color(0xFF0F766E) else Color(0xFF0F172A),
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (currentAudience == "CONTACTS") Color(0xFF2DD4BF) else Color(0xFF334155),
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .clickable { viewModel.updateTargetAudience("CONTACTS") }
+                                                .padding(10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Icon(Icons.Default.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text("Only Contacts", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                                        }
+
+                                        // Option 2: Only Groups
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .background(
+                                                    if (currentAudience == "GROUPS") Color(0xFF0F766E) else Color(0xFF0F172A),
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (currentAudience == "GROUPS") Color(0xFF2DD4BF) else Color(0xFF334155),
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .clickable { viewModel.updateTargetAudience("GROUPS") }
+                                                .padding(10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Icon(Icons.Default.Group, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text("Only Groups", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                                        }
+
+                                        // Option 3: Both
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .background(
+                                                    if (currentAudience == "BOTH") Color(0xFF0F766E) else Color(0xFF0F172A),
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (currentAudience == "BOTH") Color(0xFF2DD4BF) else Color(0xFF334155),
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                                .clickable { viewModel.updateTargetAudience("BOTH") }
+                                                .padding(10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Icon(Icons.Default.Star, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text("Both All", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // C. Append Signature Settings Toggle
+                        item {
+                            Text(
+                                text = "C. AUTOMATED SIGNATURE SIGN-OFF",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF2DD4BF),
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                            )
+                        }
+
+                        item {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Sign Off Text Footer",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp
+                                            )
+                                            Text(
+                                                text = "Include Powered by 'AutoLinkAI' at message bottom",
+                                                color = Color.LightGray,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        Switch(
+                                            checked = settings?.appendSignature == true,
+                                            onCheckedChange = { viewModel.toggleAppendSignature(it) },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF2DD4BF))
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(4.dp))
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(Color(0xFF111827), RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF0F172A), RoundedCornerShape(6.dp))
                                             .padding(10.dp)
                                     ) {
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text("Demo Auto-Response Output preview:", color = Color.Gray, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                                            Text("Happy to hear from you!", color = Color.White, fontSize = 13.sp)
+                                            if (settings?.appendSignature == true) {
+                                                Text("Powered by AutoLinkAI", color = Color(0xFF2DD4BF), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // D. Time Scheduling Sliders
+                        item {
+                            Text(
+                                text = "D. TIME SCHEDULE SLIDERS",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF2DD4BF),
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                            )
+                        }
+
+                        item {
+                            val scheduleActive = settings?.schedulingEnabled == true
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text("Activate Target Schedule Hours", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                            Text("Only auto reply within specific hours", color = Color.LightGray, fontSize = 11.sp)
+                                        }
+                                        Switch(
+                                            checked = scheduleActive,
+                                            onCheckedChange = { viewModel.toggleScheduling(it) },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF2DD4BF))
+                                        )
+                                    }
+
+                                    if (scheduleActive) {
+                                        HorizontalDivider(color = Color(0xFF334155))
+                                        
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("Start active hour:", color = Color.LightGray, fontSize = 12.sp)
+                                            Text("${settings?.startHour ?: 9}:00", color = Color(0xFF2DD4BF), fontWeight = FontWeight.Bold)
+                                        }
+                                        Slider(
+                                            value = (settings?.startHour ?: 9).toFloat(),
+                                            onValueChange = { h ->
+                                                viewModel.updateScheduleTimes(
+                                                    h.toInt(), 0,
+                                                    settings?.endHour ?: 18, 0
+                                                )
+                                            },
+                                            valueRange = 0f..23f,
+                                            steps = 23,
+                                            colors = SliderDefaults.colors(activeTrackColor = Color(0xFF2DD4BF), thumbColor = Color(0xFF2DD4BF))
+                                        )
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("End active hour:", color = Color.LightGray, fontSize = 12.sp)
+                                            Text("${settings?.endHour ?: 18}:00", color = Color(0xFF2DD4BF), fontWeight = FontWeight.Bold)
+                                        }
+                                        Slider(
+                                            value = (settings?.endHour ?: 18).toFloat(),
+                                            onValueChange = { h ->
+                                                viewModel.updateScheduleTimes(
+                                                    settings?.startHour ?: 9, 0,
+                                                    h.toInt(), 0
+                                                )
+                                            },
+                                            valueRange = 0f..23f,
+                                            steps = 23,
+                                            colors = SliderDefaults.colors(activeTrackColor = Color(0xFF2DD4BF), thumbColor = Color(0xFF2DD4BF))
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Delay Slider item
+                        item {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text("Artificial Response Delay Time", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                            Text("Pause some seconds to look natural", color = Color.LightGray, fontSize = 11.sp)
+                                        }
+                                        Text("${settings?.responseDelaySec ?: 2}s", color = Color(0xFF2DD4BF), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    }
+                                    Slider(
+                                        value = (settings?.responseDelaySec ?: 2).toFloat(),
+                                        onValueChange = { viewModel.updateDelaySeconds(it.toInt()) },
+                                        valueRange = 0f..30f,
+                                        steps = 30,
+                                        colors = SliderDefaults.colors(activeTrackColor = Color(0xFF2DD4BF), thumbColor = Color(0xFF2DD4BF))
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    "SANDBOX" -> {
+                        // Interactive direct sandbox simulator module
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Interactive Simulation Sandbox",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Directly type and test how different apps, senders, and keywords matches correspond",
+                                    fontSize = 11.sp,
+                                    color = Color.Gray
+                                )
+                            }
+                        }
+
+                        item {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(12.dp))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    // Senders Info 
+                                    OutlinedTextField(
+                                        value = simSender,
+                                        onValueChange = { simSender = it },
+                                        label = { Text("Contact Sender Name") },
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = Color.White,
+                                            unfocusedTextColor = Color.White,
+                                            focusedBorderColor = Color(0xFF2DD4BF),
+                                            unfocusedBorderColor = Color(0xFF334155),
+                                            focusedLabelColor = Color(0xFF2DD4BF),
+                                            unfocusedLabelColor = Color.Gray
+                                        ),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = simMessage,
+                                        onValueChange = { simMessage = it },
+                                        label = { Text("Incoming message payload (eg: Hi, status, help)") },
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = Color.White,
+                                            unfocusedTextColor = Color.White,
+                                            focusedBorderColor = Color(0xFF2DD4BF),
+                                            unfocusedBorderColor = Color(0xFF334155),
+                                            focusedLabelColor = Color(0xFF2DD4BF),
+                                            unfocusedLabelColor = Color.Gray
+                                        ),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    // Source App Select Dropdown simulation
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Source App:", color = Color.LightGray, fontSize = 13.sp)
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf("WhatsApp", "WhatsApp Business", "Telegram").forEach { app ->
+                                                val sel = simAppSource == app
+                                                Box(
+                                                    modifier = Modifier
+                                                        .background(
+                                                            if (sel) Color(0xFF0F766E) else Color(0xFF1E293B),
+                                                            RoundedCornerShape(8.dp)
+                                                        )
+                                                        .clickable { simAppSource = app }
+                                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text(app, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Checkbox Is Group Status select
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { simIsGroup = !simIsGroup }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Convert payload into Group message", color = Color.LightGray, fontSize = 13.sp)
+                                        Switch(
+                                            checked = simIsGroup,
+                                            onCheckedChange = { simIsGroup = it },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF2DD4BF))
+                                        )
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            viewModel.simulateTestIncomingMessage(
+                                                context = context,
+                                                contact = simSender,
+                                                message = simMessage,
+                                                isGroup = simIsGroup,
+                                                sourceApp = simAppSource
+                                            )
+                                            simulationFeedbackMsg = "Injected simulated alert! Check App Logs tab for full outcome details."
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF2DD4BF),
+                                            contentColor = Color(0xFF030712)
+                                        ),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("execute_sim_btn")
+                                    ) {
+                                        Text("Dispatch Test Auto-Response", fontWeight = FontWeight.Bold)
+                                    }
+
+                                    simulationFeedbackMsg?.let { feedback ->
+                                        Text(
+                                            text = feedback,
+                                            color = Color(0xFF34D399),
+                                            fontSize = 11.sp,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "LOGS" -> {
+                        // Dynamic log reports matching outcome results
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "Activity Log History",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Review all auto responses printed and managed",
+                                        fontSize = 11.sp,
+                                        color = Color.Gray
+                                    )
+                                }
+                                if (history.isNotEmpty()) {
+                                    Text(
+                                        text = "Clear History",
+                                        color = Color(0xFFEF4444),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clickable { viewModel.clearLogHistory() }
+                                            .padding(4.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (history.isEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Chat,
+                                            contentDescription = "Empty history logs",
+                                            tint = Color.Gray,
+                                            modifier = Modifier.size(40.dp)
+                                        )
+                                        Text(
+                                            text = "Waiting for auto respond activity to trace...",
+                                            fontSize = 12.sp,
+                                            color = Color.Gray
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(history) { log ->
+                                val successState = log.status == "SUCCESS"
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.ChatBubble,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF94A3B8),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = log.contactName,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    fontSize = 14.sp
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .background(Color(0xFF0F172A), RoundedCornerShape(4.dp))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = log.sourceApp,
+                                                        color = Color(0xFF2DD4BF),
+                                                        fontSize = 9.sp,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(
+                                                        if (successState) Color(0xFF065F46) else Color(0xFF7F1D1D),
+                                                        RoundedCornerShape(6.dp)
+                                                    )
+                                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (successState) "REPLIED" else "SKIPPED",
+                                                    color = if (successState) Color(0xFF34D399) else Color(0xFFF87171),
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 9.sp
+                                                )
+                                            }
+                                        }
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Text(
-                                                text = "AutoLinkAI output:",
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF2DD4BF)
+                                                text = "Received: \"${log.incomingMessage}\"",
+                                                fontSize = 12.sp,
+                                                color = Color.LightGray
                                             )
                                             Text(
-                                                text = logItem.aiReply,
+                                                text = "Sent reply: \"${log.replySent}\"",
                                                 fontSize = 12.sp,
                                                 color = Color.White,
-                                                lineHeight = 16.sp
+                                                fontWeight = FontWeight.Medium
                                             )
+                                            log.errorMessage?.let { err ->
+                                                Text(
+                                                    text = "Reason: $err",
+                                                    fontSize = 11.sp,
+                                                    color = Color(0xFFF87171),
+                                                    fontFamily = FontFamily.Monospace
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -964,252 +1254,169 @@ fun AutoLinkAppScreen(viewModel: AutoLinkViewModel) {
         }
     }
 
-    // Modal Sheet & Dialog Implementations
-
-    // Preset overview rules dialogue
-    showPresetDetailsDialog?.let { tpl ->
+    // Modal dialog to add a new custom trigger response rule element
+    if (showAddRuleDialog) {
         AlertDialog(
-            onDismissRequest = { showPresetDetailsDialog = null },
+            onDismissRequest = { showAddRuleDialog = false },
             title = {
-                Text(text = "${tpl.name} Rules", color = Color.White)
+                Text("Create Trigger Rule", fontWeight = FontWeight.Bold, color = Color.White)
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
-                        text = "Persona instructions loaded to AI Engine:",
+                        "Set up an automatic reply. When an incoming message matches the trigger, AutoLinkAI sends your reply instantly.",
                         fontSize = 12.sp,
-                        color = Color.Gray
+                        color = Color.LightGray
                     )
-                    Box(
+
+                    OutlinedTextField(
+                        value = newTrigger,
+                        onValueChange = { newTrigger = it },
+                        label = { Text("Trigger Keyword (eg. Hello)") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFF2DD4BF),
+                            unfocusedBorderColor = Color.Gray
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = newReply,
+                        onValueChange = { newReply = it },
+                        label = { Text("Response Text") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFF2DD4BF),
+                            unfocusedBorderColor = Color.Gray
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF090D16), RoundedCornerShape(8.dp))
-                            .padding(12.dp)
+                            .clickable { isExactMatchSelected = !isExactMatchSelected }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = tpl.promptInstructions,
-                            fontSize = 13.sp,
-                            color = Color(0xFFE2E8F0),
-                            lineHeight = 18.sp
+                        Column {
+                            Text("Exact Match Mode", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("Only reply when message is exact", fontSize = 11.sp, color = Color.Gray)
+                        }
+                        Switch(
+                            checked = isExactMatchSelected,
+                            onCheckedChange = { isExactMatchSelected = it },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF2DD4BF))
                         )
                     }
                 }
             },
             confirmButton = {
                 Button(
-                    onClick = { showPresetDetailsDialog = null },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2DD4BF))
-                ) {
-                    Text("Got it")
-                }
-            },
-            containerColor = Color(0xFF1E293B)
-        )
-    }
-
-    // Add new customizable template Dialog
-    if (showAddTemplateDialog) {
-        var newTplName by remember { mutableStateOf("") }
-        var newTplDesc by remember { mutableStateOf("") }
-        var newTplPrompt by remember { mutableStateOf("") }
-
-        AlertDialog(
-            onDismissRequest = { showAddTemplateDialog = false },
-            title = {
-                Text(text = "Add Custom AI Preset", color = Color.White)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = newTplName,
-                        onValueChange = { newTplName = it },
-                        label = { Text("Preset Short Name (e.g. 🏡 Family)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF2DD4BF),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        )
-                    )
-                    OutlinedTextField(
-                        value = newTplDesc,
-                        onValueChange = { newTplDesc = it },
-                        label = { Text("Display Description") },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF2DD4BF),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        )
-                    )
-                    OutlinedTextField(
-                        value = newTplPrompt,
-                        onValueChange = { newTplPrompt = it },
-                        label = { Text("AI Persona Prompt Instructions") },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF2DD4BF),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        )
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
                     onClick = {
-                        if (newTplName.isNotEmpty() && newTplPrompt.isNotEmpty()) {
-                            viewModel.addNewCustomTemplate(
-                                name = newTplName,
-                                description = newTplDesc.ifEmpty { "Custom persona rules." },
-                                prompt = newTplPrompt
-                            )
+                        if (newTrigger.isNotEmpty() && newReply.isNotEmpty()) {
+                            viewModel.addNewRule(newTrigger.trim(), newReply.trim(), isExactMatchSelected)
+                            newTrigger = ""
+                            newReply = ""
+                            showAddRuleDialog = false
                         }
-                        showAddTemplateDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2DD4BF))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2DD4BF), contentColor = Color(0xFF030712)),
+                    shape = RoundedCornerShape(6.dp)
                 ) {
-                    Text("Save Preset")
+                    Text("Save Rule", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAddTemplateDialog = false }) {
-                    Text("Cancel", color = Color.White)
+                TextButton(onClick = { showAddRuleDialog = false }) {
+                    Text("Cancel", color = Color.Gray)
                 }
             },
-            containerColor = Color(0xFF1E293B)
-        )
-    }
-
-    // Edit Custom Instructions dialog
-    if (showEditGlobalPromptDialog) {
-        var globalPromptText by remember { mutableStateOf(settings?.customSystemInstruction ?: "") }
-
-        AlertDialog(
-            onDismissRequest = { showEditGlobalPromptDialog = false },
-            title = {
-                Text(text = "Edit User Instructions", color = Color.White)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "These instruction rules are injected to the AI engine on top of selected templates. (e.g. 'Speak Spanish only', or 'Do not use emojis')",
-                        fontSize = 11.sp,
-                        color = Color.LightGray
-                    )
-                    OutlinedTextField(
-                        value = globalPromptText,
-                        onValueChange = { globalPromptText = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(115.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF2DD4BF),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        )
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.updateCustomSystemInstruction(globalPromptText)
-                        showEditGlobalPromptDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2DD4BF))
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEditGlobalPromptDialog = false }) {
-                    Text("Cancel", color = Color.White)
-                }
-            },
-            containerColor = Color(0xFF1E293B)
+            containerColor = Color(0xFF0B0F19),
+            shape = RoundedCornerShape(16.dp)
         )
     }
 }
 
-// Custom modern node-connecting professional loading animation
+// Gorgeous, premium futuristic loading animation requested by the user
 @Composable
-fun AutoLinkLoadingAnimation(modifier: Modifier = Modifier) {
-    val infiniteTransition = rememberInfiniteTransition(label = "loading")
+fun AutoLinkLoadingAnimation() {
+    val infiniteTransition = rememberInfiniteTransition(label = "Pulse")
     
-    val scale1 by infiniteTransition.animateFloat(
-        initialValue = 0.6f,
-        targetValue = 1.3f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "scale1"
-    )
-    val scale2 by infiniteTransition.animateFloat(
-        initialValue = 1.3f,
-        targetValue = 0.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "scale2"
-    )
-    val rotateAngle by infiniteTransition.animateFloat(
+    val rotation by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(3200, easing = LinearEasing),
+            animation = tween(1500, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
-        ),
-        label = "rotate"
+        ), label = "Rotate"
+    )
+
+    val scale by infiniteTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ), label = "Scale"
     )
 
     Box(
-        modifier = modifier.size(100.dp),
+        modifier = Modifier
+            .size(100.dp)
+            .padding(10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = size.center
-            val radius = size.minDimension / 3.4f
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    // Modern glowing backdrop
+                    drawCircle(
+                        Brush.radialGradient(
+                            colors = listOf(Color(0x332DD4BF), Color.Transparent),
+                            center = Offset(size.width / 2f, size.height / 2f)
+                        )
+                    )
+                }
+        ) {
+            // Rotating elegant cybernetic rings with gap effect
+            drawArc(
+                brush = Brush.sweepGradient(
+                    colors = listOf(Color(0xFF2DD4BF), Color(0xFF0369A1), Color(0xFF2DD4BF))
+                ),
+                startAngle = rotation,
+                sweepAngle = 280f,
+                useCenter = false,
+                style = Stroke(width = 6.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(40f, 15f)))
+            )
+        }
 
-            // Outer rings & lines
-            for (i in 0 until 4) {
-                val angleRad = Math.toRadians((rotateAngle + (i * 90)).toDouble())
-                val ox = center.x + radius * Math.cos(angleRad).toFloat()
-                val oy = center.y + radius * Math.sin(angleRad).toFloat()
-                
-                // Connection node wires
-                drawLine(
-                    color = Color(0xFF2DD4BF).copy(alpha = 0.35f),
-                    start = center,
-                    end = Offset(ox, oy),
-                    strokeWidth = 2.5f
+        // Animated pulsating linking core anchor icon
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0xFF1F2937), Color(0xFF0B0F19))
+                    ), CircleShape
                 )
-
-                // Dot weights
-                drawCircle(
-                    color = if (i % 2 == 0) Color(0xFF2DD4BF) else Color(0xFF38BDF8),
-                    radius = (if (i % 2 == 0) scale1 else scale2) * 9.dp.toPx(),
-                    center = Offset(ox, oy)
-                )
-            }
-            
-            // Central link brain node
-            drawCircle(
-                color = Color.White,
-                radius = scale1 * 13.dp.toPx(),
-                center = center
+                .border(1.5.dp, Color(0xFF2DD4BF).copy(alpha = scale), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Link,
+                contentDescription = null,
+                tint = Color(0xFF2DD4BF),
+                modifier = Modifier.size(22.dp)
             )
         }
     }
-}
-
-// Secure state notification permission check
-fun isNotificationServiceEnabled(context: Context): Boolean {
-    val enabledListeners = Settings.Secure.getString(
-        context.contentResolver,
-        "enabled_notification_listeners"
-    )
-    return enabledListeners?.contains(context.packageName) == true
 }

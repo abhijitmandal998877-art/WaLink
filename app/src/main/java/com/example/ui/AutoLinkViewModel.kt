@@ -7,8 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.database.AutoLinkDatabase
 import com.example.database.AppSettings
 import com.example.database.AutoReplyHistory
-import com.example.database.ReplyTemplate
-import com.example.api.GeminiApiClient
+import com.example.database.AutoReplyRule
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -18,16 +17,14 @@ class AutoLinkViewModel(application: Application) : AndroidViewModel(application
     private val dao = db.dao()
 
     // Exposed Flows
-    val templatesFlow: Flow<List<ReplyTemplate>> = dao.getAllTemplatesFlow()
+    val rulesFlow: Flow<List<AutoReplyRule>> = dao.getAllRulesFlow()
     val historyFlow: Flow<List<AutoReplyHistory>> = dao.getHistoryFlow()
     val settingsFlow: Flow<AppSettings?> = dao.getSettingsFlow()
 
-    // Loading flag to show visual transition feedback
     private val _isSettingsLoading = MutableStateFlow(true)
     val isSettingsLoading = _isSettingsLoading.asStateFlow()
 
     init {
-        // Run database initialization tasks
         viewModelScope.launch {
             try {
                 preseedDatabase()
@@ -38,36 +35,28 @@ class AutoLinkViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun preseedDatabase() {
-        val existingTemplates = dao.getAllTemplates()
-        if (existingTemplates.isEmpty()) {
+        // Preseed initial rules
+        val existingRules = dao.getAllRules()
+        if (existingRules.isEmpty()) {
             val defaults = listOf(
-                ReplyTemplate(
-                    name = "💼 Professional",
-                    description = "Polite, structured, customer-ready tone.",
-                    promptInstructions = "Polite, helpful and conversational helper. Structure reply clearly and answer queries as a professional assistant.",
-                    isDefault = true
+                AutoReplyRule(
+                    incomingTrigger = "Hi",
+                    replyContent = "Hello! 👋 I am currently busy, but I'll get back to you as soon as possible.",
+                    isExactMatch = false
                 ),
-                ReplyTemplate(
-                    name = "⏳ Away Message",
-                    description = "Quick auto reply saying you are currently busy.",
-                    promptInstructions = "Politely inform that the user is away and will reply shortly, in a brief and conversational way.",
-                    isDefault = true
+                AutoReplyRule(
+                    incomingTrigger = "status",
+                    replyContent = "Update: Currently in a meeting until 5:00 PM.",
+                    isExactMatch = false
                 ),
-                ReplyTemplate(
-                    name = "☕ Casual & Friendly",
-                    description = "Warm, relaxed with standard texting tones.",
-                    promptInstructions = "Reply warmly and casually with standard friendly conversational responses, short and upbeat.",
-                    isDefault = true
-                ),
-                ReplyTemplate(
-                    name = "🏴‍☠️ Pirate Mode",
-                    description = "A fun automated persona that responds in pirate style.",
-                    promptInstructions = "Transform the response into an exciting, pirate-like helper with custom expressions like 'Ahoy', 'Matey', and 'Shiver me timbers'.",
-                    isDefault = false
+                AutoReplyRule(
+                    incomingTrigger = "help",
+                    replyContent = "Commands available:\n- status\n- info\n- Hi",
+                    isExactMatch = true
                 )
             )
-            for (tpl in defaults) {
-                dao.insertTemplate(tpl)
+            for (rule in defaults) {
+                dao.insertRule(rule)
             }
         }
 
@@ -84,10 +73,38 @@ class AutoLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun updateSelectedTemplate(templateId: Long) {
+    fun updateTargetAudience(audience: String) {
         viewModelScope.launch {
             val current = dao.getSettings() ?: AppSettings()
-            dao.saveSettings(current.copy(selectedTemplateId = templateId))
+            dao.saveSettings(current.copy(targetAudience = audience))
+        }
+    }
+
+    fun toggleAppWhatsApp(enabled: Boolean) {
+        viewModelScope.launch {
+            val current = dao.getSettings() ?: AppSettings()
+            dao.saveSettings(current.copy(appWhatsApp = enabled))
+        }
+    }
+
+    fun toggleAppWhatsAppBusiness(enabled: Boolean) {
+        viewModelScope.launch {
+            val current = dao.getSettings() ?: AppSettings()
+            dao.saveSettings(current.copy(appWhatsAppBusiness = enabled))
+        }
+    }
+
+    fun toggleAppTelegram(enabled: Boolean) {
+        viewModelScope.launch {
+            val current = dao.getSettings() ?: AppSettings()
+            dao.saveSettings(current.copy(appTelegram = enabled))
+        }
+    }
+
+    fun toggleAppendSignature(enabled: Boolean) {
+        viewModelScope.launch {
+            val current = dao.getSettings() ?: AppSettings()
+            dao.saveSettings(current.copy(appendSignature = enabled))
         }
     }
 
@@ -119,34 +136,21 @@ class AutoLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun updateCustomSystemInstruction(instruction: String) {
+    fun addNewRule(trigger: String, reply: String, isExact: Boolean) {
         viewModelScope.launch {
-            val current = dao.getSettings() ?: AppSettings()
-            dao.saveSettings(current.copy(customSystemInstruction = instruction))
-        }
-    }
-
-    fun addNewCustomTemplate(name: String, description: String, prompt: String) {
-        viewModelScope.launch {
-            dao.insertTemplate(
-                ReplyTemplate(
-                    name = name,
-                    description = description,
-                    promptInstructions = prompt,
-                    isDefault = false
+            dao.insertRule(
+                AutoReplyRule(
+                    incomingTrigger = trigger,
+                    replyContent = reply,
+                    isExactMatch = isExact
                 )
             )
         }
     }
 
-    fun deleteCustomTemplate(id: Long) {
+    fun deleteRule(id: Long) {
         viewModelScope.launch {
-            val currentSettings = dao.getSettings()
-            if (currentSettings?.selectedTemplateId == id) {
-                // Return selected back to default first
-                dao.saveSettings(currentSettings.copy(selectedTemplateId = 1))
-            }
-            dao.deleteTemplateById(id)
+            dao.deleteRuleById(id)
         }
     }
 
@@ -156,38 +160,105 @@ class AutoLinkViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // Helper to simulate a test message to prove model connectivity in UI
-    fun simulateTestIncomingMessage(context: Context, contact: String, message: String) {
+    fun simulateTestIncomingMessage(context: Context, contact: String, message: String, isGroup: Boolean, sourceApp: String) {
         viewModelScope.launch {
             try {
                 val currentSettings = dao.getSettings() ?: AppSettings()
-                val selectedTemplate = dao.getTemplateById(currentSettings.selectedTemplateId)
-                val templateText = selectedTemplate?.promptInstructions ?: "Conversational."
                 
-                val aiResponse = GeminiApiClient.generateAutoReply(
-                    incomingMessage = message,
-                    contactName = contact,
-                    templateInstruction = templateText,
-                    customInstruction = currentSettings.customSystemInstruction
-                )
+                // Validate app activation
+                val appAllowed = when (sourceApp) {
+                    "WhatsApp" -> currentSettings.appWhatsApp
+                    "WhatsApp Business" -> currentSettings.appWhatsAppBusiness
+                    "Telegram" -> currentSettings.appTelegram
+                    else -> false
+                }
+                if (!appAllowed) {
+                    dao.insertHistory(
+                        AutoReplyHistory(
+                            contactName = contact,
+                            incomingMessage = message,
+                            replySent = "Skipped: $sourceApp is disabled in settings.",
+                            status = "FAILED",
+                            errorMessage = "$sourceApp is disabled",
+                            sourceApp = sourceApp
+                        )
+                    )
+                    return@launch
+                }
 
-                // Log to table
+                // Validate target audience
+                val target = currentSettings.targetAudience
+                val audienceAllowed = when (target) {
+                    "CONTACTS" -> !isGroup
+                    "GROUPS" -> isGroup
+                    "BOTH" -> true
+                    else -> true
+                }
+                if (!audienceAllowed) {
+                    dao.insertHistory(
+                        AutoReplyHistory(
+                            contactName = contact,
+                            incomingMessage = message,
+                            replySent = "Skipped: Filter is set to '$target' (Message is ${if (isGroup) "Group" else "Direct Code"}).",
+                            status = "FAILED",
+                            errorMessage = "Audience filter mismatch",
+                            sourceApp = sourceApp
+                        )
+                    )
+                    return@launch
+                }
+
+                // Look up matching rule
+                val rules = dao.getAllRules()
+                val matchedRule = rules.firstOrNull { rule ->
+                    val trigger = rule.incomingTrigger.trim()
+                    val incoming = message.trim()
+                    if (rule.isExactMatch) {
+                        incoming.equals(trigger, ignoreCase = true)
+                    } else {
+                        incoming.contains(trigger, ignoreCase = true)
+                    }
+                }
+
+                if (matchedRule == null) {
+                    dao.insertHistory(
+                        AutoReplyHistory(
+                            contactName = contact,
+                            incomingMessage = message,
+                            replySent = "No match: Checked ${rules.size} trigger rules.",
+                            status = "FAILED",
+                            errorMessage = "No matching trigger rule found.",
+                            sourceApp = sourceApp
+                        )
+                    )
+                    return@launch
+                }
+
+                var finalReplyContent = matchedRule.replyContent
+                if (currentSettings.appendSignature) {
+                    finalReplyContent += "\n\nPowered by AutoLinkAI"
+                }
+
+                // Log success
                 dao.insertHistory(
                     AutoReplyHistory(
                         contactName = contact,
                         incomingMessage = message,
-                        aiReply = aiResponse,
-                        status = "SUCCESS"
+                        replySent = finalReplyContent,
+                        status = "SUCCESS",
+                        sourceApp = sourceApp
                     )
                 )
+
             } catch (e: Exception) {
                 dao.insertHistory(
                     AutoReplyHistory(
                         contactName = contact,
                         incomingMessage = message,
-                        aiReply = "Simulated Connection Error",
+                        replySent = "Simulation execution error",
                         status = "FAILED",
-                        errorMessage = e.localizedMessage
+                        errorMessage = e.localizedMessage,
+                        sourceApp = sourceApp
                     )
                 )
             }
